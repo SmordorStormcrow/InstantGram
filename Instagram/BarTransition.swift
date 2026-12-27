@@ -54,7 +54,7 @@ enum BarTransition {
 
     /// Puts everything back to normal straight away (used when a new page loads).
     static func reset() {
-        if let wv = lastWebView { gap(wv, 0, animated: false) }
+        if let wv = lastWebView { unpin(wv); gap(wv, 0, animated: false) }
         generation += 1
         clearOverlays()
         busy = false
@@ -86,6 +86,7 @@ enum BarTransition {
             overlays.append(blendView)
         }
         let gen = generation
+        pin(webView)   // the Reel's pieces stay put while the page grows underneath
         gap(webView, d, animated: false) {
             guard gen == generation else { return }
             setState(true)
@@ -93,7 +94,7 @@ enum BarTransition {
             after(settle, gen) {
                 fade(blendView)
                 // 3. The copy slides away and the Reel grows down with it, on the same curve.
-                gap(webView, 0, animated: true)
+                release(webView, 0)
                 animate {
                     bar.frame.origin.y = window.bounds.maxY
                 } done: {
@@ -124,7 +125,7 @@ enum BarTransition {
 
         let gen = generation
         // 1. The copy slides up over the live Reel, and the Reel shrinks up with it.
-        gap(webView, d, animated: true)
+        release(webView, d)
         animate {
             bar.frame.origin.y = window.bounds.maxY - d
         } done: {
@@ -187,6 +188,23 @@ enum BarTransition {
         }
     }
 
+    /// Holds the Reel's video, caption, buttons and reply bar exactly where they are on screen
+    /// while the page changes size underneath (FilterScript's __keptPin).
+    private static func pin(_ webView: WKWebView) {
+        webView.evaluateJavaScript("window.__keptPin && window.__keptPin()", completionHandler: nil)
+    }
+
+    /// Sets the Reel's new height, then lets every piece glide to its new place on the bar's curve.
+    private static func release(_ webView: WKWebView, _ px: CGFloat) {
+        let n = Int(px.rounded())
+        let js = "window.__keptRelease ? window.__keptRelease(\(n)) : (window.__keptGap && window.__keptGap(\(n), true))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func unpin(_ webView: WKWebView) {
+        webView.evaluateJavaScript("window.__keptUnpin && window.__keptUnpin()", completionHandler: nil)
+    }
+
     /// Tells the page its size changed, so Instagram re-measures the Reel straight away.
     private static func nudge(_ webView: WKWebView) {
         webView.evaluateJavaScript("window.dispatchEvent(new Event('resize'))", completionHandler: nil)
@@ -231,7 +249,7 @@ enum BarTransition {
             try? await Task.sleep(nanoseconds: UInt64((slide + settle + blend + 0.8) * 1_000_000_000))
             guard gen == generation, busy else { return }
             clearOverlays()
-            if let wv = lastWebView { gap(wv, 0, animated: false) }
+            if let wv = lastWebView { unpin(wv); gap(wv, 0, animated: false) }
             if let webView { letPageClose(webView) }
             finish()
         }

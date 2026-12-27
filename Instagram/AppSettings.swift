@@ -10,6 +10,14 @@ enum AppSettings {
         static let blockAppPrompts = "blockAppPrompts"
         static let myUsername = "myUsername"
         static let people = "people"
+        static let faceIDLock = "faceIDLock"
+        static let appearance = "appearance"
+        static let autoCheckUpdates = "autoCheckUpdates"
+        static let githubRepo = "githubRepo"
+        static let lastUpdateCheck = "lastUpdateCheck"
+        static let notifiedVersion = "notifiedVersion"
+        static let scriptAutoInstall = "scriptAutoInstall"
+        static let lastScriptCheck = "lastScriptCheck"
     }
 
     enum Defaults {
@@ -27,6 +35,10 @@ enum AppSettings {
             Key.blockActivity: Defaults.blockActivity,
             Key.hideSiteTabBar: Defaults.hideSiteTabBar,
             Key.blockAppPrompts: Defaults.blockAppPrompts,
+            Key.faceIDLock: false,
+            Key.appearance: "auto",
+            Key.autoCheckUpdates: true,
+            Key.scriptAutoInstall: true,
         ])
     }
 

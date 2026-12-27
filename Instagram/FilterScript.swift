@@ -3,10 +3,13 @@ import Foundation
 /// JavaScript injected into every Instagram page, before Instagram's own code runs.
 /// It only reads and hides things on the page. It never sends requests to Instagram.
 enum FilterScript {
+    /// The built-in script's version. Raised every time this file changes. A downloaded update
+    /// is only used while its number is higher (see ScriptUpdater.swift).
+    static let version = 1
 
     /// Settings handed to the script as window.__keptConfig.
     static func configScript(for tab: AppTab) -> String {
-        let config: [String: Any] = [
+        var config: [String: Any] = [
             "tab": "\(tab)",
             "blockedPrefixes": FilterRules.blockedPrefixes(for: tab),
             "allowedPaths": FilterRules.allowedPaths,
@@ -27,6 +30,8 @@ enum FilterScript {
             "hideCreate": tab != .create,
             "createButtonLabels": FilterRules.createButtonLabels,
         ]
+        // An installed filter update can replace any of these lists (its optional "rules").
+        config.merge(ScriptStore.ruleOverrides) { _, updated in updated }
         let data = (try? JSONSerialization.data(withJSONObject: config)) ?? Data("{}".utf8)
         let json = String(data: data, encoding: .utf8) ?? "{}"
         return "window.__keptConfig = \(json);"
@@ -194,6 +199,10 @@ enum FilterScript {
       `max-height:none!important;margin:0!important;padding:0!important;background:#000!important}` +
     // While the white bar slides, the Reel grows (or shrinks) on the same curve, instead of jumping.
     `html.kept-gap-anim [role="dialog"]:has(video){transition:height .35s cubic-bezier(.25,.1,.25,1)!important}` +
+    // The Reel's back/close arrow: hidden until the Reel has finished sliding in, and fades out
+    // as soon as you close it, so it never sits on its own at the left edge.
+    `html.kept-reel-page [role="dialog"]:has(video) :is([aria-label="Back"],[aria-label="Close"]){transition:opacity .15s ease-out!important}` +
+    `html.kept-reel-page:not(.kept-reel-settled) [role="dialog"]:has(video) :is([aria-label="Back"],[aria-label="Close"]){opacity:0!important;pointer-events:none!important}` +
     // Stories row: only the row itself is visible, pinned to the top of its small window.
     `html.kept-strip body{visibility:hidden!important}` +
     `html.kept-strip [data-kept-strip]{visibility:visible!important;position:fixed!important;` +
@@ -507,6 +516,102 @@ enum FilterScript {
     if (animate) window.__keptGapT = setTimeout(() => root.classList.remove('kept-gap-anim'), 450);
     return true;
   };
+  // The Reel has stopped sliding in: show its arrow. If it then starts sliding away (swiped
+  // closed), hide the arrow straight away.
+  const videoLeft = () => {
+    const v = [...document.querySelectorAll('video')].map((e) => e.getBoundingClientRect())
+      .filter((r) => r.width > innerWidth * 0.5 && r.height > innerHeight * 0.3)[0];
+    return v ? v.left : null;
+  };
+  const settleReel = () => {
+    const root = document.documentElement;
+    if (root.classList.contains('kept-reel-settled')) return;
+    root.classList.add('kept-reel-settled');
+    const left0 = videoLeft();
+    const watch = () => {
+      if (!root.classList.contains('kept-reel-settled')) return;
+      const l = videoLeft();
+      if (l !== null && left0 !== null && Math.abs(l - left0) > 3) { root.classList.remove('kept-reel-settled'); return; }
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  };
+
+  // Smooth stretching. While the page changes size, the Reel's video, caption, buttons and
+  // reply bar are "pinned": every frame, each one is nudged back to where it was on screen, so
+  // nothing jumps, however Instagram re-lays them out. When the white bar starts sliding,
+  // they're released and glide to their new places on the bar's exact curve and timing.
+  let pin = null;
+  const pinHost = () => [...document.querySelectorAll('[role="dialog"]')].find((d) => d.querySelector('video')) ||
+    (onReelPage() ? document.body : null);
+  const pickMovers = (host) => {
+    const H = innerHeight, out = [];
+    const walk = (el, depth) => {
+      for (const c of el.children) {
+        if (out.length > 60) return;
+        const r = c.getBoundingClientRect();
+        if (c.tagName === 'VIDEO') { out.push(c); continue; }
+        if (r.height >= H * 0.5 || (r.width === 0 && r.height === 0)) { if (depth < 25) walk(c, depth + 1); continue; }
+        if (r.height > 0 && r.bottom > H * 0.45) out.push(c);
+      }
+    };
+    walk(host, 0);
+    return out;
+  };
+  const mid = (r) => r.top + r.height / 2;
+  const pinStep = (p) => {
+    for (const [el, s] of p.items) {
+      if (!el.isConnected) continue;
+      const natural = mid(el.getBoundingClientRect()) - s.dy;
+      const dy = s.c - natural;
+      if (Math.abs(dy - s.dy) > 0.25) {
+        s.dy = dy;
+        el.style.transform = (Math.abs(dy) < 0.25 ? '' : 'translateY(' + dy + 'px) ') + s.orig;
+      }
+    }
+  };
+  const restore = (p) => {
+    for (const [el, s] of p.items) { el.style.transition = s.origT; el.style.transform = s.orig; }
+  };
+  window.__keptUnpin = () => {
+    const p = pin; pin = null;
+    if (!p) return;
+    cancelAnimationFrame(p.raf); clearTimeout(p.safety);
+    restore(p);
+  };
+  window.__keptPin = () => {
+    window.__keptUnpin();
+    clearTimeout(window.__keptPinT);
+    const host = pinHost();
+    if (!host) return false;
+    const items = new Map();
+    for (const el of pickMovers(host)) {
+      items.set(el, { c: mid(el.getBoundingClientRect()), dy: 0, orig: el.style.transform, origT: el.style.transition });
+    }
+    for (const [el] of items) el.style.transition = 'none';
+    const p = { items, raf: 0, safety: 0 };
+    pin = p;
+    const loop = () => { if (pin !== p) return; pinStep(p); p.raf = requestAnimationFrame(loop); };
+    p.raf = requestAnimationFrame(loop);
+    p.safety = setTimeout(() => { if (pin === p) window.__keptUnpin(); }, 2500);
+    return true;
+  };
+  window.__keptRelease = (px) => {
+    if (!pin) window.__keptPin();
+    window.__keptGap(px, false);
+    const p = pin; pin = null;
+    if (!p) return false;
+    cancelAnimationFrame(p.raf); clearTimeout(p.safety);
+    pinStep(p);                          // still exactly where they were, at the new size
+    void document.body.offsetHeight;
+    for (const [el, s] of p.items) {
+      el.style.transition = 'transform .35s cubic-bezier(.25,.1,.25,1)';
+      el.style.transform = s.orig;
+    }
+    window.__keptPinT = setTimeout(() => restore(p), 420);
+    return true;
+  };
+
   window.__keptFinishClose = () => {
     if (!closing) return;
     const el = closing;
@@ -525,6 +630,7 @@ enum FilterScript {
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     if (closing) return;
     closing = hit.closest('button,[role="button"],a') || hit;
+    document.documentElement.classList.remove('kept-reel-settled');   // the arrow fades out first
     lastFull = false;
     setFull(false, 'tap');
     closeSafety = setTimeout(() => window.__keptFinishClose(), 1500);  // never leave it stuck
@@ -535,6 +641,8 @@ enum FilterScript {
   function reelPageMode() {
     const on = reelOpen();
     document.documentElement.classList.toggle('kept-reel-page', on);
+    if (!on) document.documentElement.classList.remove('kept-reel-settled');
+    else if (C.tab !== 'messages' && C.tab !== 'following') document.documentElement.classList.add('kept-reel-settled');
     if ((C.tab === 'messages' || C.tab === 'following') && !closing) {
       const full = on || /^\/stories\//.test(norm(location.pathname));
       if (full && !lastFull && !fullTimer) {
@@ -544,6 +652,7 @@ enum FilterScript {
         whenStill(token, () => {
           fullTimer = null;
           const still = reelOpen() || /^\/stories\//.test(norm(location.pathname));
+          if (still && !closing) settleReel();
           if (still && !lastFull && !closing) { lastFull = true; setFull(true); }
         });
       } else if (!full) {

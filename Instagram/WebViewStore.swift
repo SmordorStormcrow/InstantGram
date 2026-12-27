@@ -52,6 +52,14 @@ final class WebViewStore: ObservableObject {
     /// so it fills the screen like the real app (a shorter screen is what caused the black bars).
     @Published var fullScreen = false
 
+    /// Reloads every page (used when switching light/dark, so Instagram redraws in the new colours).
+    func applyAppearance(_ style: UIUserInterfaceStyle, reload: Bool) {
+        for view in webViews.values {
+            view.overrideUserInterfaceStyle = style
+            if reload { view.reload() }
+        }
+    }
+
     func reloadStrip() {
         guard let strip = webViews[.stories] else { return }
         StoryStripState.shared.ready = false

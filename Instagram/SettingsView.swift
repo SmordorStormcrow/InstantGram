@@ -2,10 +2,15 @@ import SwiftUI
 import Combine
 
 /// The Settings tab: Instagram's settings, people you follow, and sign out.
-/// Kept's own filters use fixed defaults (see AppSettings.swift), so there are no toggles here.
+/// Kept's own filters use fixed defaults (see AppSettings.swift). Kept's own options: appearance, Face ID, updates.
 struct MoreView: View {
     @State private var sheet: MorePage?
     @State private var confirmSignOut = false
+    @ObservedObject private var lock = AppLock.shared
+    @State private var faceIDOn = AppLock.shared.isEnabled
+    @AppStorage(AppSettings.Key.appearance) private var appearance = "auto"
+    @ObservedObject private var updater = UpdateChecker.shared
+    @ObservedObject private var scripts = ScriptUpdater.shared
 
     var body: some View {
         NavigationStack {
@@ -21,6 +26,52 @@ struct MoreView: View {
                     Text("Instagram settings")
                 } footer: {
                     Text("Notification choices control the alerts from the official Instagram app. \u{201C}All settings\u{201D} opens your profile; tap the menu icon in its top corner for Instagram\u{2019}s full list.")
+                }
+
+                Section {
+                    Picker("Appearance", selection: $appearance) {
+                        Text("Auto").tag("auto")
+                        Text("Light").tag("light")
+                        Text("Dark").tag("dark")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    Text("Auto follows your iPhone. Applies to Kept and to Instagram\u{2019}s pages.")
+                }
+
+                Section {
+                    Toggle(isOn: $faceIDOn) {
+                        Label("Require \(AppLock.biometryName)", systemImage: "faceid")
+                    }
+                    .tint(.green)
+                    .onChange(of: faceIDOn) { _, wanted in
+                        guard wanted != lock.isEnabled else { return }
+                        Task {
+                            let ok = await lock.setEnabled(wanted)
+                            if !ok { faceIDOn = lock.isEnabled }   // cancelled: put the switch back
+                        }
+                    }
+                } header: {
+                    Text("Kept")
+                } footer: {
+                    Text(lock.lastError ?? "Asks for \(AppLock.biometryName) each time you open Kept. If it fails, you can use your iPhone passcode.")
+                }
+
+                Section {
+                    NavigationLink {
+                        UpdatesView()
+                    } label: {
+                        HStack {
+                            Label("Updates", systemImage: "arrow.down.circle")
+                            Spacer()
+                            if updater.available != nil || scripts.available != nil {
+                                Text("New").font(.caption.bold()).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
             }
             .navigationTitle("Settings")

@@ -33,6 +33,7 @@ struct ContentView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.more)
         }
+        .tint(.primary)   // selected tab: black in light mode, white in dark mode
         .id(store.generation)
         .sheet(item: $viewer.link, onDismiss: { StoryViewerState.shared.didClose() }) { link in
             StoryViewer(link: link)

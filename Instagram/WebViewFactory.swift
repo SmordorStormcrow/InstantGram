@@ -20,7 +20,7 @@ enum WebViewFactory {
         let ucc = config.userContentController
         ucc.addUserScript(WKUserScript(source: FilterScript.configScript(for: tab),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        ucc.addUserScript(WKUserScript(source: FilterScript.source,
+        ucc.addUserScript(WKUserScript(source: ScriptStore.activeSource,
                                        injectionTime: .atDocumentStart, forMainFrameOnly: true))
         ucc.add(delegate, name: messageHandlerName)
 
@@ -32,6 +32,7 @@ enum WebViewFactory {
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
         webView.scrollView.backgroundColor = .systemBackground
+        webView.overrideUserInterfaceStyle = Appearance.current.style   // Light/Dark setting
         delegate.webView = webView
         delegate.reelLock = ReelLock(webView: webView)
         KeyboardBar.hide(in: webView)
